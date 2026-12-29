@@ -11,15 +11,111 @@ ApplicationWindow {
     minimumHeight: 420
     visible: true
     title: "MKV Clean"
-    color: "#0e0e10"
+    color: theme.window
 
-    Material.theme: Material.Dark
+    Material.theme: theme.dark ? Material.Dark : Material.Light
+    Material.primary: theme.accent
     Material.accent: theme.accent
+    Material.background: theme.surface
+    Material.foreground: theme.foreground
     Material.roundedScale: theme.radius
 
     property bool helpVisible: false
     property bool settingsVisible: false
     property bool quitConfirmVisible: false
+
+    // A track action chip: selected options are filled, unselected ones sit
+    // quietly beside them. Audio gets Keep/Remove, subtitles Extract/Remove.
+    component ActionChip: Rectangle {
+        id: actionChip
+        property string label
+        property string kind
+        property bool selected: false
+        property bool clickable: true
+        signal clicked()
+
+        radius: Math.min(4, theme.radius)
+        implicitWidth: chipText.implicitWidth + 16
+        implicitHeight: chipText.implicitHeight + 6
+        color: selected
+               ? (kind === "keep" ? theme.accent
+                  : kind === "extract" ? theme.selection : theme.dangerSurface)
+               : (chipMouse.containsMouse && clickable ? theme.border : theme.sunken)
+        border.width: selected ? 0 : 1
+        border.color: theme.border
+
+        Text {
+            id: chipText
+            anchors.centerIn: parent
+            text: actionChip.label
+            font.pixelSize: 12
+            font.bold: actionChip.selected
+            color: actionChip.selected
+                   ? (actionChip.kind === "keep" ? theme.accentForeground
+                      : actionChip.kind === "extract" ? theme.foreground : theme.danger)
+                   : theme.muted
+        }
+        MouseArea {
+            id: chipMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            enabled: actionChip.clickable
+            cursorShape: actionChip.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
+            onClicked: actionChip.clicked()
+        }
+    }
+
+    component TrackActions: RowLayout {
+        id: actions
+        property var track
+        signal chosen(string action)
+        spacing: 4
+
+        ActionChip {
+            visible: actions.track.type === "video"
+            label: qsTr("Keep")
+            kind: "keep"
+            selected: true
+            clickable: false
+        }
+        ActionChip {
+            visible: actions.track.type === "audio"
+            label: qsTr("Keep")
+            kind: "keep"
+            selected: actions.track.action === "keep"
+            onClicked: actions.chosen("keep")
+        }
+        ActionChip {
+            visible: actions.track.type === "audio"
+            label: qsTr("Remove")
+            kind: "remove"
+            selected: actions.track.action === "remove"
+            onClicked: actions.chosen("remove")
+        }
+        ActionChip {
+            visible: actions.track.type === "subtitles"
+            label: qsTr("Extract")
+            kind: "extract"
+            selected: actions.track.action === "extract"
+            onClicked: actions.chosen("extract")
+        }
+        ActionChip {
+            visible: actions.track.type === "subtitles"
+            label: qsTr("Remove")
+            kind: "remove"
+            selected: actions.track.action === "remove"
+            onClicked: actions.chosen("remove")
+        }
+        ActionChip {
+            visible: actions.track.type !== "video" && actions.track.type !== "audio"
+                     && actions.track.type !== "subtitles"
+            label: qsTr("Remove")
+            kind: "remove"
+            selected: true
+            clickable: false
+        }
+    }
+
     // A library scan reports state "idle" (the scan has its own progress
     // properties), so include it explicitly. Without it, Q quits instantly
     // with no confirmation, Escape cannot cancel the scan, the window close
@@ -129,14 +225,14 @@ ApplicationWindow {
                     Label {
                         visible: text !== "" && !backend.batch && !backend.scanning
                         text: backend.sourceName
-                        color: "#9a9aa2"
+                        color: theme.muted
                         elide: Label.ElideMiddle
                         Layout.maximumWidth: 400
                     }
                     Label {
                         text: "⚙"
                         font.pixelSize: 20
-                        color: gearMouse.containsMouse ? theme.accent : "#9a9aa2"
+                        color: gearMouse.containsMouse ? theme.accent : theme.muted
                         MouseArea {
                             id: gearMouse
                             anchors.fill: parent
@@ -157,7 +253,7 @@ ApplicationWindow {
                         radius: theme.radius
                         color: "transparent"
                         border.width: 2
-                        border.color: dropArea.containsDrag ? theme.accent : "#2c2c34"
+                        border.color: dropArea.containsDrag ? theme.accent : theme.border
 
                         ColumnLayout {
                             anchors.centerIn: parent
@@ -172,7 +268,7 @@ ApplicationWindow {
                                 Layout.alignment: Qt.AlignHCenter
                                 text: backend.state === "inspecting" ? backend.statusText : qsTr("Drop MKV files here")
                                 font.pixelSize: 16
-                                color: backend.state === "inspecting" ? "#d8d8de" : "#9a9aa2"
+                                color: backend.state === "inspecting" ? theme.foreground : theme.muted
                             }
                             RowLayout {
                                 Layout.alignment: Qt.AlignHCenter
@@ -202,14 +298,14 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             visible: backend.extractCount > 0
                             text: qsTr("%n subtitle track will be extracted first.", "", backend.extractCount)
-                            color: "#c8c8d0"
+                            color: theme.secondary
                             wrapMode: Label.Wrap
                         }
                         Label {
                             Layout.fillWidth: true
                             visible: backend.removedCount > 0
                             text: qsTr("%n other track will be removed.", "", backend.removedCount)
-                            color: "#c8c8d0"
+                            color: theme.secondary
                             wrapMode: Label.Wrap
                         }
                         CheckBox {
@@ -224,7 +320,7 @@ ApplicationWindow {
                             Layout.leftMargin: 4
                             visible: backend.ffmpegAvailable
                             text: qsTr("Re-encodes the video with the \u201c1080p x265 Slow and Low\u201d preset. Much slower than a remux.")
-                            color: "#9a9aa2"
+                            color: theme.muted
                             font.pixelSize: 12
                             wrapMode: Label.Wrap
                         }
@@ -232,13 +328,13 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             visible: !backend.ffmpegAvailable
                             text: qsTr("ffmpeg is not installed, so black bars cannot be removed.")
-                            color: "#d08080"
+                            color: theme.danger
                             wrapMode: Label.Wrap
                         }
                         Label {
                             Layout.fillWidth: true
                             text: qsTr("The original file will be replaced — it's moved to the trash if possible.")
-                            color: "#d8a050"
+                            color: theme.warning
                             wrapMode: Label.Wrap
                         }
 
@@ -254,7 +350,7 @@ ApplicationWindow {
                                 width: ListView.view.width
                                 height: trackRow.implicitHeight + 16
                                 radius: Math.min(4, theme.radius)
-                                color: "#16161b"
+                                color: theme.surface
 
                                 RowLayout {
                                     id: trackRow
@@ -268,48 +364,35 @@ ApplicationWindow {
                                             : modelData.type === "audio" ? qsTr("Audio") : qsTr("Subtitles")
                                         font.pixelSize: 12
                                         font.bold: true
-                                        color: "#9a9aa2"
+                                        color: theme.muted
                                     }
                                     Label {
                                         Layout.fillWidth: true
                                         text: [modelData.codec, modelData.language, modelData.name].filter(part => part !== "").join(" · ")
                                         elide: Label.ElideRight
-                                        color: "#d8d8de"
+                                        color: theme.foreground
                                     }
                                     Label {
                                         visible: modelData.isDefault
                                         text: qsTr("default")
                                         font.pixelSize: 12
-                                        color: "#9a9aa2"
+                                        color: theme.muted
                                     }
                                     Label {
                                         visible: modelData.isForced
                                         text: qsTr("forced")
                                         font.pixelSize: 12
-                                        color: "#9a9aa2"
+                                        color: theme.muted
                                     }
                                     Label {
                                         visible: modelData.isSdh
                                         text: "sdh"
                                         font.pixelSize: 12
-                                        color: "#9a9aa2"
+                                        color: theme.muted
                                     }
-                                    Rectangle {
-                                        radius: Math.min(4, theme.radius)
-                                        implicitWidth: chipLabel.implicitWidth + 16
-                                        implicitHeight: chipLabel.implicitHeight + 6
-                                        color: modelData.action === "keep" ? theme.accent
-                                             : modelData.action === "extract" ? "#2a2a33" : "#332024"
-                                        Label {
-                                            id: chipLabel
-                                            anchors.centerIn: parent
-                                            font.pixelSize: 12
-                                            font.bold: modelData.action === "keep"
-                                            color: modelData.action === "keep" ? theme.accentForeground
-                                                 : modelData.action === "extract" ? "#e8e8ee" : "#d08080"
-                                            text: modelData.action === "keep" ? qsTr("Keep")
-                                                : modelData.action === "extract" ? qsTr("Extract") : qsTr("Remove")
-                                        }
+                                    TrackActions {
+                                        track: modelData
+                                        onChosen: action => backend.setTrackAction(modelData.id, action)
                                     }
                                 }
                             }
@@ -336,7 +419,7 @@ ApplicationWindow {
                         Label {
                             Layout.fillWidth: true
                             text: qsTr("Remove files from the list to leave them untouched.")
-                            color: "#9a9aa2"
+                            color: theme.muted
                             font.pixelSize: 12
                             wrapMode: Label.Wrap
                         }
@@ -344,7 +427,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             visible: backend.barsDetectedCount > 0
                             text: qsTr("%n file has black bars — tick to remove them.", "", backend.barsDetectedCount)
-                            color: "#c8c8d0"
+                            color: theme.secondary
                             font.pixelSize: 12
                             wrapMode: Label.Wrap
                         }
@@ -362,6 +445,10 @@ ApplicationWindow {
                             property real pendingRestorePosition: -1.0
 
                             function requestRemove(index) {
+                                if (reviewList.expandedIndex === index)
+                                    reviewList.expandedIndex = -1
+                                else if (reviewList.expandedIndex > index)
+                                    reviewList.expandedIndex -= 1
                                 reviewList.pendingRestorePosition = reviewList.contentY
                                 backend.removeFromQueue(index)
                                 Qt.callLater(function () {
@@ -372,14 +459,30 @@ ApplicationWindow {
                                 })
                             }
 
+                            function actionCount(tracks, action) {
+                                let n = 0
+                                if (tracks)
+                                    for (let i = 0; i < tracks.length; ++i)
+                                        if (tracks[i].action === action) ++n
+                                return n
+                            }
+
                             Connections {
                                 target: backend
-                                function onStateChanged() { reviewList.expandedIndex = -1 }
+                                // Collapse on leaving review or discarding, but
+                                // not while ticking bars or choosing a track
+                                // action inside the open row.
+                                function onStateChanged() {
+                                    if (backend.state !== "review")
+                                        reviewList.expandedIndex = -1
+                                }
                             }
 
                             delegate: Rectangle {
+                                id: reviewRow
                                 required property var modelData
                                 required property int index
+                                property int queueIndex: index
                                 property bool expanded: index === reviewList.expandedIndex
                                 width: ListView.view.width
                                 // One deterministic height: title plus, when
@@ -388,7 +491,7 @@ ApplicationWindow {
                                 height: 16 + titleItem.implicitHeight +
                                         (expanded ? 8 + detailsItem.height : 0)
                                 radius: Math.min(4, theme.radius)
-                                color: "#16161b"
+                                color: theme.surface
                                 clip: true
 
                                 Behavior on height {
@@ -411,25 +514,37 @@ ApplicationWindow {
                                         Label {
                                             text: reviewList.expandedIndex === index ? "▾" : "▸"
                                             font.pixelSize: 12
-                                            color: "#9a9aa2"
+                                            color: theme.muted
                                         }
                                         CheckBox {
+                                            id: blackBarsCheck
                                             visible: modelData.bars
                                             checked: modelData.removeBars
                                             text: qsTr("Black bars")
                                             font.pixelSize: 12
                                             onToggled: backend.setQueueRemoveBars(index, checked)
+                                            contentItem: Text {
+                                                leftPadding: blackBarsCheck.indicator && !blackBarsCheck.mirrored
+                                                             ? blackBarsCheck.indicator.width + blackBarsCheck.spacing : 0
+                                                rightPadding: blackBarsCheck.indicator && blackBarsCheck.mirrored
+                                                              ? blackBarsCheck.indicator.width + blackBarsCheck.spacing : 0
+                                                text: blackBarsCheck.text
+                                                font: blackBarsCheck.font
+                                                color: theme.accent
+                                                elide: Text.ElideRight
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
                                         }
                                         Label {
                                             Layout.fillWidth: true
                                             text: modelData.name
                                             elide: Label.ElideMiddle
-                                            color: "#d8d8de"
+                                            color: theme.foreground
                                         }
                                         Label {
                                             text: "✕"
                                             font.pixelSize: 13
-                                            color: reviewRemoveMouse.containsMouse ? "#d08080" : "#9a9aa2"
+                                            color: reviewRemoveMouse.containsMouse ? theme.danger : theme.muted
                                             MouseArea {
                                                 id: reviewRemoveMouse
                                                 anchors.fill: parent
@@ -464,8 +579,8 @@ ApplicationWindow {
                                         width: parent.width
                                         height: tracksColumn.implicitHeight + 16
                                         radius: Math.min(4, theme.radius)
-                                        color: "#101014"
-                                        border.color: "#2c2c34"
+                                        color: theme.sunken
+                                        border.color: theme.border
 
                                         ColumnLayout {
                                             id: tracksColumn
@@ -473,52 +588,100 @@ ApplicationWindow {
                                             anchors.right: parent.right
                                             anchors.top: parent.top
                                             anchors.margins: 8
-                                            spacing: 4
+                                            spacing: 6
 
                                             Label {
                                                 Layout.fillWidth: true
                                                 visible: modelData.bars
                                                 text: qsTr("Cropped size: %1×%2").arg(modelData.cropWidth).arg(modelData.cropHeight)
                                                 font.pixelSize: 12
-                                                color: "#d8a050"
+                                                color: theme.warning
                                             }
                                             Label {
                                                 Layout.fillWidth: true
                                                 visible: !modelData.bars
                                                 text: qsTr("No black bars detected")
                                                 font.pixelSize: 12
-                                                color: "#7a7a84"
+                                                color: theme.dim
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                visible: reviewList.actionCount(modelData.tracks, "extract") > 0
+                                                text: qsTr("%n subtitle track will be extracted first.", "",
+                                                           reviewList.actionCount(modelData.tracks, "extract"))
+                                                color: theme.secondary
+                                                wrapMode: Label.Wrap
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                visible: reviewList.actionCount(modelData.tracks, "remove") > 0
+                                                text: qsTr("%n other track will be removed.", "",
+                                                           reviewList.actionCount(modelData.tracks, "remove"))
+                                                color: theme.secondary
+                                                wrapMode: Label.Wrap
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: qsTr("The original file will be replaced — it's moved to the trash if possible.")
+                                                color: theme.warning
+                                                wrapMode: Label.Wrap
                                             }
 
                                             Repeater {
                                                 model: modelData.tracks
 
-                                                delegate: RowLayout {
+                                                delegate: Rectangle {
                                                     required property var modelData
                                                     Layout.fillWidth: true
-                                                    spacing: 8
+                                                    implicitHeight: reviewTrackRow.implicitHeight + 16
+                                                    Layout.preferredHeight: implicitHeight
+                                                    radius: Math.min(4, theme.radius)
+                                                    color: theme.surface
 
-                                                    Label {
-                                                        Layout.fillWidth: true
-                                                        text: (modelData.type === "video" ? qsTr("Video")
-                                                             : modelData.type === "audio" ? qsTr("Audio")
-                                                             : qsTr("Subtitles")) + " · " +
-                                                              [modelData.codec, modelData.language, modelData.name]
-                                                                  .filter(part => part !== "").join(" · ") +
-                                                              (modelData.isForced ? " · " + qsTr("forced")
-                                                               : modelData.isSdh ? " · sdh" : "")
-                                                        elide: Label.ElideRight
-                                                        font.pixelSize: 12
-                                                        color: "#c8c8d0"
-                                                    }
-                                                    Label {
-                                                        text: modelData.action === "keep" ? qsTr("Keep")
-                                                            : modelData.action === "extract" ? qsTr("Extract")
-                                                            : qsTr("Remove")
-                                                        font.pixelSize: 12
-                                                        font.bold: modelData.action === "keep"
-                                                        color: modelData.action === "keep" ? theme.accent
-                                                             : modelData.action === "extract" ? "#e8e8ee" : "#d08080"
+                                                    RowLayout {
+                                                        id: reviewTrackRow
+                                                        anchors.fill: parent
+                                                        anchors.margins: 8
+                                                        spacing: 10
+
+                                                        Label {
+                                                            Layout.preferredWidth: 78
+                                                            text: modelData.type === "video" ? qsTr("Video")
+                                                                : modelData.type === "audio" ? qsTr("Audio") : qsTr("Subtitles")
+                                                            font.pixelSize: 12
+                                                            font.bold: true
+                                                            color: theme.muted
+                                                        }
+                                                        Label {
+                                                            Layout.fillWidth: true
+                                                            text: [modelData.codec, modelData.language, modelData.name]
+                                                                .filter(part => part !== "").join(" · ")
+                                                            elide: Label.ElideRight
+                                                            color: theme.foreground
+                                                        }
+                                                        Label {
+                                                            visible: modelData.isDefault
+                                                            text: qsTr("default")
+                                                            font.pixelSize: 12
+                                                            color: theme.muted
+                                                        }
+                                                        Label {
+                                                            visible: modelData.isForced
+                                                            text: qsTr("forced")
+                                                            font.pixelSize: 12
+                                                            color: theme.muted
+                                                        }
+                                                        Label {
+                                                            visible: modelData.isSdh
+                                                            text: "sdh"
+                                                            font.pixelSize: 12
+                                                            color: theme.muted
+                                                        }
+                                                        TrackActions {
+                                                            track: modelData
+                                                            onChosen: action => backend.setQueueTrackAction(reviewRow.queueIndex,
+                                                                                                             modelData.id, action)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -600,7 +763,7 @@ ApplicationWindow {
                                 width: ListView.view.width
                                 height: queueRow.implicitHeight + 16
                                 radius: Math.min(4, theme.radius)
-                                color: "#16161b"
+                                color: theme.surface
 
                                 RowLayout {
                                     id: queueRow
@@ -612,19 +775,19 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         text: modelData.name
                                         elide: Label.ElideMiddle
-                                        color: modelData.state === "pending" ? "#8a8a92" : "#d8d8de"
+                                        color: modelData.state === "pending" ? theme.dim : theme.foreground
                                     }
                                     Label {
                                         visible: modelData.bars
                                         text: modelData.cropped ? qsTr("bars removed") : qsTr("bars")
                                         font.pixelSize: 11
-                                        color: modelData.cropped ? theme.accent : "#9a9aa2"
+                                        color: modelData.cropped ? theme.accent : theme.muted
                                     }
                                     Label {
                                         visible: modelData.state === "pending"
                                         text: "✕"
                                         font.pixelSize: 13
-                                        color: queueRemoveMouse.containsMouse ? "#d08080" : "#6a6a72"
+                                        color: queueRemoveMouse.containsMouse ? theme.danger : theme.faint
                                         MouseArea {
                                             id: queueRemoveMouse
                                             anchors.fill: parent
@@ -638,16 +801,16 @@ ApplicationWindow {
                                         implicitWidth: queueChipLabel.implicitWidth + 16
                                         implicitHeight: queueChipLabel.implicitHeight + 6
                                         color: modelData.state === "done" ? theme.accent
-                                             : modelData.state === "active" ? "#2a2a33"
-                                             : modelData.state === "error" ? "#332024" : "#1c1c22"
+                                             : modelData.state === "active" ? theme.selection
+                                             : modelData.state === "error" ? theme.dangerSurface : theme.sunken
                                         Label {
                                             id: queueChipLabel
                                             anchors.centerIn: parent
                                             font.pixelSize: 12
                                             font.bold: modelData.state === "done"
                                             color: modelData.state === "done" ? theme.accentForeground
-                                                 : modelData.state === "active" ? "#e8e8ee"
-                                                 : modelData.state === "error" ? "#d08080" : "#8a8a92"
+                                                 : modelData.state === "active" ? theme.foreground
+                                                 : modelData.state === "error" ? theme.danger : theme.dim
                                             text: modelData.state === "active" ? qsTr("Cleaning…")
                                                 : modelData.state === "done" ? qsTr("Done")
                                                 : modelData.state === "error" ? qsTr("Failed") : qsTr("Queued")
@@ -686,7 +849,7 @@ ApplicationWindow {
                                 Layout.alignment: Qt.AlignHCenter
                                 visible: backend.scanning
                                 text: qsTr("File %1 of %2").arg(backend.scanIndex).arg(backend.scanTotal)
-                                color: "#c8c8d0"
+                                color: theme.secondary
                             }
                             Label {
                                 id: scanFileLabel
@@ -696,7 +859,7 @@ ApplicationWindow {
                                 visible: backend.scanning
                                 elide: Label.ElideRight
                                 horizontalAlignment: Label.AlignHCenter
-                                color: "#9a9aa2"
+                                color: theme.muted
                                 property string currentName: ""
                                 text: currentName
                                 Timer {
@@ -716,7 +879,7 @@ ApplicationWindow {
                                 Layout.alignment: Qt.AlignHCenter
                                 visible: backend.state === "remuxing" || backend.state === "encoding"
                                 text: backend.progress + "%"
-                                color: "#9a9aa2"
+                                color: theme.muted
                             }
                             Button {
                                 Layout.alignment: Qt.AlignHCenter
@@ -754,35 +917,35 @@ ApplicationWindow {
                             horizontalAlignment: Label.AlignHCenter
                             visible: backend.batch
                             text: qsTr("%n file cleaned", "", backend.queueCleanedCount)
-                            color: "#c8c8d0"
+                            color: theme.secondary
                         }
                         Label {
                             Layout.fillWidth: true
                             horizontalAlignment: Label.AlignHCenter
                             visible: backend.batch && backend.queueFailedCount > 0
                             text: qsTr("%n file failed", "", backend.queueFailedCount)
-                            color: "#d08080"
+                            color: theme.danger
                         }
                         Label {
                             Layout.fillWidth: true
                             horizontalAlignment: Label.AlignHCenter
                             visible: !backend.batch && backend.extractedFiles.length > 0
                             text: qsTr("%n subtitle file extracted", "", backend.extractedFiles.length)
-                            color: "#c8c8d0"
+                            color: theme.secondary
                         }
                         Label {
                             Layout.fillWidth: true
                             horizontalAlignment: Label.AlignHCenter
-                            visible: !backend.batch && backend.cropped()
+                            visible: !backend.batch && backend.cropped
                             text: qsTr("Black bars removed.")
-                            color: "#c8c8d0"
+                            color: theme.secondary
                         }
                         Label {
                             Layout.alignment: Qt.AlignHCenter
                             Layout.fillWidth: true
                             visible: !backend.batch && backend.outputPath !== ""
                             text: qsTr("Saved as:") + " " + backend.outputPath
-                            color: "#9a9aa2"
+                            color: theme.muted
                             elide: Label.ElideMiddle
                             horizontalAlignment: Label.AlignHCenter
                         }
@@ -794,7 +957,7 @@ ApplicationWindow {
                                 visible: modelData.state === "error"
                                 height: visible ? implicitHeight : 0
                                 text: modelData.name + " — " + modelData.error
-                                color: "#9a9aa2"
+                                color: theme.muted
                                 font.pixelSize: 12
                             }
                         }
@@ -829,7 +992,7 @@ ApplicationWindow {
                             Layout.alignment: Qt.AlignHCenter
                             text: "⚠"
                             font.pixelSize: 36
-                            color: "#d08080"
+                            color: theme.danger
                         }
                         Label {
                             Layout.fillWidth: true
@@ -869,8 +1032,8 @@ ApplicationWindow {
                 width: Math.min(600, parent.width - 60)
                 height: Math.min(settingsColumn.implicitHeight + 40, parent.height - 60)
                 radius: theme.radius
-                color: "#16161b"
-                border.color: "#2c2c34"
+                color: theme.surface
+                border.color: theme.border
 
                 MouseArea { anchors.fill: parent } // keep clicks off the dimmer
 
@@ -891,7 +1054,7 @@ ApplicationWindow {
                         Label {
                             text: "✕"
                             font.pixelSize: 14
-                            color: settingsCloseMouse.containsMouse ? theme.accent : "#9a9aa2"
+                            color: settingsCloseMouse.containsMouse ? theme.accent : theme.muted
                             MouseArea {
                                 id: settingsCloseMouse
                                 anchors.fill: parent
@@ -929,7 +1092,7 @@ ApplicationWindow {
                             Label {
                                 Layout.fillWidth: true
                                 text: qsTr("The watch service cleans new files that appear in these folders.")
-                                color: "#9a9aa2"
+                                color: theme.muted
                                 font.pixelSize: 12
                                 wrapMode: Label.Wrap
                             }
@@ -948,12 +1111,12 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         text: modelData
                                         elide: Label.ElideMiddle
-                                        color: "#d8d8de"
+                                        color: theme.foreground
                                     }
                                     Label {
                                         text: "✕"
                                         font.pixelSize: 12
-                                        color: removeMouse.containsMouse ? "#d08080" : "#9a9aa2"
+                                        color: removeMouse.containsMouse ? theme.danger : theme.muted
                                         MouseArea {
                                             id: removeMouse
                                             anchors.fill: parent
@@ -994,7 +1157,7 @@ ApplicationWindow {
                             Label {
                                 Layout.fillWidth: true
                                 text: qsTr("Folders inside these are never watched or scanned.")
-                                color: "#9a9aa2"
+                                color: theme.muted
                                 font.pixelSize: 12
                                 wrapMode: Label.Wrap
                             }
@@ -1013,12 +1176,12 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         text: modelData
                                         elide: Label.ElideMiddle
-                                        color: "#d8d8de"
+                                        color: theme.foreground
                                     }
                                     Label {
                                         text: "✕"
                                         font.pixelSize: 12
-                                        color: excludeRemoveMouse.containsMouse ? "#d08080" : "#9a9aa2"
+                                        color: excludeRemoveMouse.containsMouse ? theme.danger : theme.muted
                                         MouseArea {
                                             id: excludeRemoveMouse
                                             anchors.fill: parent
@@ -1043,7 +1206,7 @@ ApplicationWindow {
                             Label {
                                 Layout.fillWidth: true
                                 text: qsTr("Black-bar cleaning runs on these folders; new files get the re-encode.")
-                                color: "#9a9aa2"
+                                color: theme.muted
                                 font.pixelSize: 12
                                 wrapMode: Label.Wrap
                             }
@@ -1063,12 +1226,12 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         text: modelData
                                         elide: Label.ElideMiddle
-                                        color: "#d8d8de"
+                                        color: theme.foreground
                                     }
                                     Label {
                                         text: "✕"
                                         font.pixelSize: 12
-                                        color: blackBarWatchRemoveMouse.containsMouse ? "#d08080" : "#9a9aa2"
+                                        color: blackBarWatchRemoveMouse.containsMouse ? theme.danger : theme.muted
                                         MouseArea {
                                             id: blackBarWatchRemoveMouse
                                             anchors.fill: parent
@@ -1111,7 +1274,7 @@ ApplicationWindow {
                             Label {
                                 Layout.fillWidth: true
                                 text: qsTr("Folders inside these are never watched for black bars.")
-                                color: "#9a9aa2"
+                                color: theme.muted
                                 font.pixelSize: 12
                                 wrapMode: Label.Wrap
                             }
@@ -1131,12 +1294,12 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         text: modelData
                                         elide: Label.ElideMiddle
-                                        color: "#d8d8de"
+                                        color: theme.foreground
                                     }
                                     Label {
                                         text: "✕"
                                         font.pixelSize: 12
-                                        color: blackBarExcludeRemoveMouse.containsMouse ? "#d08080" : "#9a9aa2"
+                                        color: blackBarExcludeRemoveMouse.containsMouse ? theme.danger : theme.muted
                                         MouseArea {
                                             id: blackBarExcludeRemoveMouse
                                             anchors.fill: parent
@@ -1154,7 +1317,7 @@ ApplicationWindow {
                                 onClicked: backend.pickBlackBarExcludeFolder()
                             }
 
-                            Rectangle { Layout.fillWidth: true; height: 1; color: "#2c2c34" }
+                            Rectangle { Layout.fillWidth: true; height: 1; color: theme.border }
 
                             GridLayout {
                                 Layout.fillWidth: true
@@ -1203,7 +1366,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.leftMargin: 4
                                 text: qsTr("Removes sound descriptions like [DOOR CLOSES] or (sighs), and speaker labels. The SDH-only subtitle file is replaced.")
-                                color: "#9a9aa2"
+                                color: theme.muted
                                 font.pixelSize: 12
                                 wrapMode: Label.Wrap
                             }
@@ -1218,7 +1381,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 Layout.leftMargin: 4
                                 text: qsTr("Re-encodes video with the \u201c1080p x265 Slow and Low\u201d preset. Watched and scanned files with bars are processed automatically.")
-                                color: "#9a9aa2"
+                                color: theme.muted
                                 font.pixelSize: 12
                                 wrapMode: Label.Wrap
                             }
@@ -1227,12 +1390,12 @@ ApplicationWindow {
                                 Layout.leftMargin: 4
                                 visible: !backend.ffmpegAvailable
                                 text: qsTr("ffmpeg is not installed, so this option has no effect.")
-                                color: "#d08080"
+                                color: theme.danger
                                 font.pixelSize: 12
                                 wrapMode: Label.Wrap
                             }
 
-                            Rectangle { Layout.fillWidth: true; height: 1; color: "#2c2c34" }
+                            Rectangle { Layout.fillWidth: true; height: 1; color: theme.border }
 
                             RowLayout {
                                 Layout.fillWidth: true
@@ -1243,7 +1406,7 @@ ApplicationWindow {
                                 }
                                 Label {
                                     text: backend.watchServiceActive ? qsTr("running") : qsTr("stopped")
-                                    color: backend.watchServiceActive ? theme.accent : "#9a9aa2"
+                                    color: backend.watchServiceActive ? theme.accent : theme.muted
                                 }
                                 Item { Layout.fillWidth: true }
                                 Button {
@@ -1273,8 +1436,8 @@ ApplicationWindow {
                 width: Math.min(440, parent.width - 60)
                 height: helpColumn.implicitHeight + 40
                 radius: theme.radius
-                color: "#16161b"
-                border.color: "#2c2c34"
+                color: theme.surface
+                border.color: theme.border
 
                 MouseArea { anchors.fill: parent } // keep clicks off the dimmer
 
@@ -1326,8 +1489,8 @@ ApplicationWindow {
                 width: Math.min(440, parent.width - 60)
                 height: quitColumn.implicitHeight + 40
                 radius: theme.radius
-                color: "#16161b"
-                border.color: "#2c2c34"
+                color: theme.surface
+                border.color: theme.border
 
                 ColumnLayout {
                     id: quitColumn
@@ -1345,7 +1508,7 @@ ApplicationWindow {
                         spacing: 10
                         Label {
                             text: "Y / N"
-                            color: "#9a9aa2"
+                            color: theme.muted
                             font.pixelSize: 12
                         }
                         Item { Layout.fillWidth: true }
@@ -1359,7 +1522,10 @@ ApplicationWindow {
                             Material.background: theme.accent
                             Material.foreground: theme.accentForeground
                             Material.roundedScale: theme.radius
-                            onClicked: Qt.quit()
+                            onClicked: {
+                                backend.cancel()
+                                Qt.quit()
+                            }
                         }
                     }
                 }

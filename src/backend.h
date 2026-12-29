@@ -44,6 +44,7 @@ class Backend : public QObject {
     Q_PROPERTY(int scanTotal READ scanTotal NOTIFY stateChanged)
     Q_PROPERTY(bool ffmpegAvailable READ ffmpegAvailable CONSTANT)
     Q_PROPERTY(bool removeBars READ removeBars NOTIFY stateChanged)
+    Q_PROPERTY(bool cropped READ cropped NOTIFY stateChanged)
     Q_PROPERTY(int barsDetectedCount READ barsDetectedCount NOTIFY stateChanged)
     Q_PROPERTY(int barsSelectedCount READ barsSelectedCount NOTIFY stateChanged)
     Q_PROPERTY(bool watchServiceActive READ watchServiceActive NOTIFY serviceStatusChanged)
@@ -111,12 +112,18 @@ public:
     Q_INVOKABLE void setRemoveBars(bool enabled);
     Q_INVOKABLE void setQueueRemoveBars(int index, bool enabled);
     Q_INVOKABLE void setAllRemoveBars(bool enabled);
+    // Change one track's action in the current single-file plan, or in one
+    // review-list row: audio Keep/Remove, subtitles Extract/Remove.
+    Q_INVOKABLE void setTrackAction(int trackId, const QString &action);
+    Q_INVOKABLE void setQueueTrackAction(int queueIndex, int trackId, const QString &action);
     // Headless callers decide once, instead of persisting a preference.
     void setCropOverride(bool enabled) { m_cropOverride = enabled ? 1 : 0; }
     Q_INVOKABLE void clean();
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void reset();
     Q_INVOKABLE void openOutputFolder();
+    // Stop every child tool synchronously, for application shutdown.
+    void shutdown();
 
 signals:
     void stateChanged();
@@ -128,7 +135,7 @@ private:
 
     bool busy() const;
     void setStage(Stage stage);
-    void initQueue(const QStringList &files, const QHash<QString, QVariantList> &tracksByPath = {},
+    void initQueue(const QStringList &files, const QHash<QString, MkvPlan> &plansByPath = {},
                    const QHash<QString, MkvCrop> &cropsByPath = {},
                    const QHash<QString, bool> &needsWorkByPath = {});
     void inspect(const QString &path);
@@ -191,6 +198,8 @@ private:
     QList<QStringList> m_queueExtracted;
     QList<int> m_queueKeptAudioIds;
     QList<QVariantList> m_queueTracks;  // per-file track plan, when known (scans)
+    QList<MkvPlan> m_queuePlans;        // editable plan behind each review row
+    QList<bool> m_queuePlanKnown;
     QList<MkvCrop> m_queueCrops;
     QList<bool> m_queueCropKnown;
     QList<bool> m_queueRemoveBars;  // the per-row tick in the review list
@@ -217,7 +226,7 @@ private:
     QHash<QProcess *, QString> m_scanProbeFile;
     QHash<QProcess *, QDateTime> m_scanProbeStarted;
     QSet<QProcess *> m_scanCropping;  // the probe is done; this one is cropdetect
-    QHash<QString, QVariantList> m_scanTrackLists;
+    QHash<QString, MkvPlan> m_scanPlans;
     QHash<QString, MkvCrop> m_scanCrops;
     QHash<QString, bool> m_scanNeedsWork;
     QHash<QString, int> m_scanSourceWidth;

@@ -112,6 +112,11 @@ now and at every login. Logs: `journalctl --user -u mkvclean -f`. Preferences
     ./bin/test        # offscreen Qt Test suite
     ./bin/install     # makepkg -fsi: binary, launcher entry, icon
 
+MKV Clean also ships Papercraft and Arcade icon templates that Omarchy draws
+in the active theme's colours. `./bin/install` installs them automatically on
+Omarchy; after a system package install, run `./bin/omarchy-icons` to add or
+refresh them (`./bin/omarchy-icons --remove` removes them).
+
 Track planning and the MKVToolNix processes are C++; the window is QML
 (Material, dark). The portal file picker and theme watching are adapted from
 [Omacut](https://github.com/omacom/omacut) (MIT, David Heinemeier Hansson).

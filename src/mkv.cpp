@@ -309,13 +309,14 @@ qint64 Mkv::durationMs(const QJsonDocument &identification) {
 
 QStringList Mkv::cropDetectArguments(const QString &inputPath, qint64 durationMs) {
     // Keyframes alone are enough to see where the picture ends, and decoding
-    // only those keeps even a 4K library scan cheap. Fades and title cards
-    // are excluded by starting a little way in.
+    // only those keeps even a 4K library scan cheap. A few seconds in the
+    // middle of a long film is plenty: letterboxing is constant across it,
+    // and decoding the whole movie's keyframes made a folder scan crawl.
     QStringList arguments{"-hide_banner", "-nostdin", "-loglevel", "info"};
     qint64 startMs = 0, spanMs = 0;
     if (durationMs > 120000) {
-        startMs = durationMs / 20;             // 5%
-        spanMs = durationMs - 2 * startMs;     // up to 90%
+        startMs = durationMs / 5;  // 20% in
+        spanMs = 20000;            // a 20-second window is a handful of keyframes
     }
     if (startMs > 0)
         arguments << "-ss" << QString::number(startMs / 1000.0, 'f', 3);

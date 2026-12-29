@@ -63,13 +63,13 @@ private slots:
     {
         const auto longFile = Mkv::cropDetectArguments("/movies/movie.mkv", 600000);
         QCOMPARE(longFile.at(longFile.indexOf("-skip_frame") + 1), QString("nokey"));
-        QCOMPARE(longFile.at(longFile.indexOf("-ss") + 1), QString("30.000"));
-        QCOMPARE(longFile.at(longFile.indexOf("-t") + 1), QString("540.000"));
+        QCOMPARE(longFile.at(longFile.indexOf("-ss") + 1), QString("120.000"));
+        QCOMPARE(longFile.at(longFile.indexOf("-t") + 1), QString("20.000"));
         QVERIFY(longFile.contains("cropdetect=limit=24:round=2:reset=0:skip=0"));
         QCOMPARE(longFile.last(), QString("-"));
         QCOMPARE(longFile.at(longFile.size() - 2), QString("null"));
 
-        // A short clip is scanned whole: sampling its 5%–95% would leave
+        // A short clip is scanned whole: sampling its middle would leave
         // almost nothing.
         const auto shortFile = Mkv::cropDetectArguments("/movies/clip.mkv", 30000);
         QVERIFY(!shortFile.contains("-ss"));
@@ -379,6 +379,52 @@ private slots:
         Theme theme(dir.path());
         QCOMPARE(theme.accent(), QString("#112233"));
         QCOMPARE(theme.accentForeground(), QString("white"));
+    }
+
+    void themeReadsFullPalette()
+    {
+        QTemporaryDir dir;
+        QDir(dir.path()).mkpath("theme");
+        write(dir.path() + "/theme/colors.toml",
+              "mode = \"dark\"\n"
+              "accent = \"#7daea3\"\n"
+              "selection = \"#504945\"\n"
+              "background = \"#282828\"\n"
+              "dark_background = \"#1e1e1e\"\n"
+              "darker_background = \"#161616\"\n"
+              "lighter_background = \"#3c3836\"\n"
+              "foreground = \"#d4be98\"\n"
+              "light_foreground = \"#bdae93\"\n"
+              "dark_foreground = \"#7c6f64\"\n"
+              "muted = \"#665c54\"\n"
+              "red = \"#ea6962\"\n"
+              "orange = \"#e1875c\"\n"
+              "green = \"#a9b665\"\n");
+        Theme theme(dir.path());
+        QVERIFY(theme.dark());
+        QCOMPARE(theme.accent(), QString("#7daea3"));
+        QCOMPARE(theme.window(), QString("#1e1e1e"));
+        QCOMPARE(theme.surface(), QString("#282828"));
+        QCOMPARE(theme.sunken(), QString("#161616"));
+        QCOMPARE(theme.border(), QString("#3c3836"));
+        QCOMPARE(theme.foreground(), QString("#d4be98"));
+        QCOMPARE(theme.secondary(), QString("#bdae93"));
+        QCOMPARE(theme.muted(), QString("#7c6f64"));
+        QCOMPARE(theme.dim(), QString("#665c54"));
+        QCOMPARE(theme.selection(), QString("#504945"));
+        QCOMPARE(theme.danger(), QString("#ea6962"));
+        QCOMPARE(theme.warning(), QString("#e1875c"));
+        QCOMPARE(theme.success(), QString("#a9b665"));
+
+        // Light mode flips the Material controls and keeps the same roles.
+        write(dir.path() + "/theme/colors.toml",
+              "mode = \"light\"\nbackground = \"#eff1f5\"\ndark_background = \"#e3e4e8\"\n"
+              "darker_background = \"#d7d8dc\"\nforeground = \"#4c4f69\"\naccent = \"#1e66f5\"\n");
+        Theme light(dir.path());
+        QVERIFY(!light.dark());
+        QCOMPARE(light.window(), QString("#e3e4e8"));
+        QCOMPARE(light.surface(), QString("#eff1f5"));
+        QCOMPARE(light.foreground(), QString("#4c4f69"));
     }
 
     void themeFollowsHyprlandRounding()
@@ -1403,6 +1449,96 @@ private slots:
         backend.startBatch();
         QTRY_COMPARE_WITH_TIMEOUT(backend.state(), QString("done"), 60000);
         QVERIFY(QFile::exists(dir.filePath("only.en.srt")));
+    }
+
+    void backendReviewTrackActionsAreEditable()
+    {
+        const QString mkvmerge = QStandardPaths::findExecutable("mkvmerge");
+        const QString mkvextract = QStandardPaths::findExecutable("mkvextract");
+        const QString ffmpeg = QStandardPaths::findExecutable("ffmpeg");
+        if (mkvmerge.isEmpty() || mkvextract.isEmpty() || ffmpeg.isEmpty())
+            QSKIP("needs ffmpeg and MKVToolNix");
+
+        QTemporaryDir dir;
+        const QString sample = makeSampleMkv(dir.path(), ffmpeg, mkvmerge, "editable.mkv");
+        QVERIFY2(!sample.isEmpty(), "could not build the sample MKV");
+
+        Backend backend(nullptr, nullptr, mkvmerge, mkvextract);
+        backend.openPaths({sample}, true);
+        QTRY_COMPARE_WITH_TIMEOUT(backend.state(), QString("review"), 60000);
+        QCOMPARE(backend.queueCount(), 1);
+
+        auto trackList = backend.queue().first().toMap().value("tracks").toList();
+        int engAudio = -1, danAudio = -1, subtitleId = -1;
+        for (const auto &value : trackList) {
+            const auto map = value.toMap();
+            if (map.value("type").toString() == "audio")
+                (map.value("language").toString() == "ENG" ? engAudio : danAudio) = map.value("id").toInt();
+            if (map.value("type").toString() == "subtitles")
+                subtitleId = map.value("id").toInt();
+        }
+        QVERIFY(engAudio >= 0 && danAudio >= 0 && subtitleId >= 0);
+
+        // Defaults: English audio kept, Danish removed, English subtitle extracted.
+        auto actionOf = [&](int id) {
+            for (const auto &value : backend.queue().first().toMap().value("tracks").toList())
+                if (value.toMap().value("id").toInt() == id)
+                    return value.toMap().value("action").toString();
+            return QString();
+        };
+        QCOMPARE(actionOf(engAudio), QString("keep"));
+        QCOMPARE(actionOf(danAudio), QString("remove"));
+        QCOMPARE(actionOf(subtitleId), QString("extract"));
+
+        // Audio Keep is exclusive; choosing Danish removes English. Subtitles
+        // can be switched from Extract to Remove.
+        backend.setQueueTrackAction(0, danAudio, "keep");
+        QCOMPARE(actionOf(engAudio), QString("remove"));
+        QCOMPARE(actionOf(danAudio), QString("keep"));
+        backend.setQueueTrackAction(0, subtitleId, "remove");
+        QCOMPARE(actionOf(subtitleId), QString("remove"));
+
+        backend.startBatch();
+        QTRY_COMPARE_WITH_TIMEOUT(backend.state(), QString("done"), 60000);
+        const auto kept = Mkv::parseTracks(inspect(mkvmerge, sample));
+        QCOMPARE(kept.size(), 2);
+        QCOMPARE(kept.at(1).type, QString("audio"));
+        QCOMPARE(kept.at(1).language, QString("dan"));
+        QVERIFY(!QFile::exists(dir.filePath("editable.en.srt")));
+    }
+
+    void backendReviewCanRemoveAllAudio()
+    {
+        const QString mkvmerge = QStandardPaths::findExecutable("mkvmerge");
+        const QString mkvextract = QStandardPaths::findExecutable("mkvextract");
+        const QString ffmpeg = QStandardPaths::findExecutable("ffmpeg");
+        if (mkvmerge.isEmpty() || mkvextract.isEmpty() || ffmpeg.isEmpty())
+            QSKIP("needs ffmpeg and MKVToolNix");
+
+        QTemporaryDir dir;
+        const QString sample = makeSampleMkv(dir.path(), ffmpeg, mkvmerge, "silent.mkv");
+        QVERIFY2(!sample.isEmpty(), "could not build the sample MKV");
+
+        Backend backend(nullptr, nullptr, mkvmerge, mkvextract);
+        backend.openPaths({sample}, true);
+        QTRY_COMPARE_WITH_TIMEOUT(backend.state(), QString("review"), 60000);
+        int engAudio = -1, subtitleId = -1;
+        for (const auto &value : backend.queue().first().toMap().value("tracks").toList()) {
+            const auto map = value.toMap();
+            if (map.value("type").toString() == "audio" && map.value("action").toString() == "keep")
+                engAudio = map.value("id").toInt();
+            if (map.value("type").toString() == "subtitles")
+                subtitleId = map.value("id").toInt();
+        }
+        QVERIFY(engAudio >= 0 && subtitleId >= 0);
+        backend.setQueueTrackAction(0, engAudio, "remove");
+        backend.setQueueTrackAction(0, subtitleId, "remove");
+        backend.startBatch();
+        QTRY_COMPARE_WITH_TIMEOUT(backend.state(), QString("done"), 60000);
+        const auto kept = Mkv::parseTracks(inspect(mkvmerge, sample));
+        QCOMPARE(kept.size(), 1);
+        QCOMPARE(kept.at(0).type, QString("video"));
+        QVERIFY(!QFile::exists(dir.filePath("silent.en.srt")));
     }
 
     void backendScansTheBlackBarFolders()

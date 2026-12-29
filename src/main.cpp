@@ -54,7 +54,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("mkvclean");
-    app.setApplicationVersion("0.6.0");
+    app.setApplicationVersion("0.6.1");
 
     // Matches the window to mkvclean.desktop, so the compositor (Wayland
     // app_id) and the launcher pick up the installed icon.
@@ -74,6 +74,7 @@ int main(int argc, char *argv[]) {
     Backend backend(&picker);
     backend.setSettings(&settings);
     backend.setReviewAfterScan(true);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, &Backend::shutdown);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);

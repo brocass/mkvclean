@@ -170,6 +170,37 @@ void Backend::setAllRemoveBars(bool enabled) {
         emit stateChanged();
 }
 
+namespace {
+QVariantList planTracks(const MkvPlan &plan);
+bool applyTrackAction(MkvPlan &plan, int trackId, const QString &action);
+}
+
+void Backend::setTrackAction(int trackId, const QString &action) {
+    if (m_stage != Stage::Ready || !applyTrackAction(m_plan, trackId, action))
+        return;
+    if (m_queueIndex >= 0 && m_queueIndex < m_queuePlans.size()) {
+        m_queuePlans[m_queueIndex] = m_plan;
+        m_queueTracks[m_queueIndex] = planTracks(m_plan);
+        m_queueNeedsWork[m_queueIndex] =
+            m_plan.removedCount() > 0 || !m_plan.extractSubtitleIds.isEmpty();
+    }
+    emit stateChanged();
+}
+
+void Backend::setQueueTrackAction(int queueIndex, int trackId, const QString &action) {
+    if (busy() || queueIndex < 0 || queueIndex >= m_queuePlans.size()
+        || !m_queuePlanKnown.value(queueIndex, false))
+        return;
+    MkvPlan plan = m_queuePlans.value(queueIndex);
+    if (!applyTrackAction(plan, trackId, action))
+        return;
+    m_queuePlans[queueIndex] = plan;
+    m_queueTracks[queueIndex] = planTracks(plan);
+    m_queueNeedsWork[queueIndex] =
+        plan.removedCount() > 0 || !plan.extractSubtitleIds.isEmpty();
+    emit stateChanged();
+}
+
 bool Backend::busy() const {
     // A scan leaves the stage at Idle but is very much work in progress:
     // treat it as busy so it cannot be reset, restarted, or opened over.
@@ -248,6 +279,57 @@ QVariantList planTracks(const MkvPlan &plan) {
     }
     return list;
 }
+
+void sortExtractIds(MkvPlan &plan) {
+    QList<int> ordered;
+    for (const auto &track : plan.tracks)
+        if (plan.extractSubtitleIds.contains(track.id))
+            ordered.append(track.id);
+    plan.extractSubtitleIds = ordered;
+}
+
+// Apply one click on a track's action. Audio has one surviving track, so
+// Keep moves between audio tracks; Remove on it leaves the file video-only.
+// Subtitles can each be Extracted or Removed independently.
+bool applyTrackAction(MkvPlan &plan, int trackId, const QString &action) {
+    const MkvTrack *track = plan.track(trackId);
+    if (!track)
+        return false;
+    if (track->type == "video")
+        return false;
+    if (track->type == "audio") {
+        if (action == "keep") {
+            if (plan.keepAudioId == trackId)
+                return false;
+            plan.keepAudioId = trackId;
+            return true;
+        }
+        if (action == "remove") {
+            if (plan.keepAudioId != trackId)
+                return false;
+            plan.keepAudioId = -1;
+            return true;
+        }
+        return false;
+    }
+    if (track->type == "subtitles") {
+        const bool extracting = plan.extractSubtitleIds.contains(trackId);
+        if (action == "extract") {
+            if (extracting)
+                return false;
+            plan.extractSubtitleIds.append(trackId);
+            sortExtractIds(plan);
+            return true;
+        }
+        if (action == "remove") {
+            if (!extracting)
+                return false;
+            plan.extractSubtitleIds.removeAll(trackId);
+            return true;
+        }
+    }
+    return false;
+}
 }
 
 QVariantList Backend::tracks() const {
@@ -294,12 +376,16 @@ void Backend::failWith(const QString &message) {
 void Backend::openFiles() {
     if (busy() || !toolsAvailable() || !m_picker)
         return;
+    // A picker dialog that was closed without choosing anything must not
+    // turn the next Open into a settings action (or the reverse).
+    m_pickPurpose = PickPurpose::Clean;
     m_picker->openFiles();
 }
 
 void Backend::openFolder() {
     if (busy() || !toolsAvailable() || !m_picker)
         return;
+    m_pickPurpose = PickPurpose::Clean;
     m_picker->openFolder();
 }
 
@@ -380,7 +466,7 @@ void Backend::openPaths(const QStringList &paths, bool review) {
     advance();
 }
 
-void Backend::initQueue(const QStringList &files, const QHash<QString, QVariantList> &tracksByPath,
+void Backend::initQueue(const QStringList &files, const QHash<QString, MkvPlan> &plansByPath,
                         const QHash<QString, MkvCrop> &cropsByPath,
                         const QHash<QString, bool> &needsWorkByPath) {
     m_queuePaths = files;
@@ -389,6 +475,8 @@ void Backend::initQueue(const QStringList &files, const QHash<QString, QVariantL
     m_queueExtracted.clear();
     m_queueKeptAudioIds.clear();
     m_queueTracks.clear();
+    m_queuePlans.clear();
+    m_queuePlanKnown.clear();
     m_queueCrops.clear();
     m_queueCropKnown.clear();
     m_queueRemoveBars.clear();
@@ -398,11 +486,15 @@ void Backend::initQueue(const QStringList &files, const QHash<QString, QVariantL
         const QString &file = files.at(i);
         const MkvCrop crop = cropsByPath.value(file);
         const bool cropKnown = cropsByPath.contains(file);
+        const bool planKnown = plansByPath.contains(file);
+        const MkvPlan plan = plansByPath.value(file);
         m_queueStates.append("pending");
         m_queueErrors.append(QString());
         m_queueExtracted.append(QStringList());
         m_queueKeptAudioIds.append(-1);
-        m_queueTracks.append(tracksByPath.value(file));
+        m_queueTracks.append(planKnown ? planTracks(plan) : QVariantList{});
+        m_queuePlans.append(plan);
+        m_queuePlanKnown.append(planKnown);
         m_queueCrops.append(crop);
         m_queueCropKnown.append(cropKnown);
         // A scan already knows whether there are bars; the tick defaults to
@@ -560,7 +652,7 @@ void Backend::probeFinished(QProcess *process) {
         const auto json = QJsonDocument::fromJson(process->readAllStandardOutput());
         const auto tracks = Mkv::parseTracks(json);
         const auto plan = Mkv::makePlan(tracks, subtitleLanguage(), audioLanguage());
-        m_scanTrackLists.insert(file, planTracks(plan));
+        m_scanPlans.insert(file, plan);
         m_scanNeedsWork.insert(
             file, plan.removedCount() > 0 || !plan.extractSubtitleIds.isEmpty());
         for (const auto &track : tracks) {
@@ -617,7 +709,7 @@ void Backend::finishScan() {
     m_scanning = false;
     if (m_scanAccepted.isEmpty()) {
         m_scanFoundNothing = true;
-        m_scanTrackLists.clear();
+        m_scanPlans.clear();
         m_scanCrops.clear();
         m_scanNeedsWork.clear();
         m_scanSourceWidth.clear();
@@ -636,8 +728,8 @@ void Backend::finishScan() {
             m_autoCleanOnce = true;
     }
     // Accepted files are in probe-completion order; present them sorted.
-    initQueue(m_scanAccepted, m_scanTrackLists, m_scanCrops, m_scanNeedsWork);
-    m_scanTrackLists.clear();
+    initQueue(m_scanAccepted, m_scanPlans, m_scanCrops, m_scanNeedsWork);
+    m_scanPlans.clear();
     m_scanCrops.clear();
     m_scanNeedsWork.clear();
     m_scanSourceWidth.clear();
@@ -697,6 +789,8 @@ void Backend::removeQueueRow(int index) {
     m_queueExtracted.removeAt(index);
     m_queueKeptAudioIds.removeAt(index);
     m_queueTracks.removeAt(index);
+    m_queuePlans.removeAt(index);
+    m_queuePlanKnown.removeAt(index);
     m_queueCrops.removeAt(index);
     m_queueCropKnown.removeAt(index);
     m_queueRemoveBars.removeAt(index);
@@ -888,8 +982,10 @@ void Backend::cancel() {
         m_scanning = false;
         m_scanTick.stop();
         for (auto *process : m_scanPool) {
-            if (m_scanProbeFile.contains(process))
+            if (process->state() != QProcess::NotRunning) {
                 process->kill();
+                process->waitForFinished(1000);
+            }
             process->deleteLater();
         }
         m_scanPool.clear();
@@ -898,7 +994,7 @@ void Backend::cancel() {
         m_scanCropping.clear();
         m_scanList.clear();
         m_scanAccepted.clear();
-        m_scanTrackLists.clear();
+        m_scanPlans.clear();
         m_scanCrops.clear();
         m_scanNeedsWork.clear();
         m_scanSourceWidth.clear();
@@ -913,6 +1009,26 @@ void Backend::cancel() {
         return;
     m_cancelling = true;
     m_process.kill();
+}
+
+void Backend::shutdown() {
+    m_inspectTimeout.stop();
+    m_scanTick.stop();
+    m_scanning = false;
+    for (auto *process : m_scanPool) {
+        if (process->state() != QProcess::NotRunning) {
+            process->kill();
+            process->waitForFinished(1000);
+        }
+    }
+    if (m_process.state() != QProcess::NotRunning) {
+        m_process.kill();
+        m_process.waitForFinished(1000);
+    }
+    if (m_serviceProcess.state() != QProcess::NotRunning) {
+        m_serviceProcess.kill();
+        m_serviceProcess.waitForFinished(1000);
+    }
 }
 
 void Backend::reset() {
@@ -933,6 +1049,8 @@ void Backend::reset() {
     m_queueExtracted.clear();
     m_queueKeptAudioIds.clear();
     m_queueTracks.clear();
+    m_queuePlans.clear();
+    m_queuePlanKnown.clear();
     m_queueCrops.clear();
     m_queueCropKnown.clear();
     m_queueRemoveBars.clear();
@@ -946,7 +1064,7 @@ void Backend::reset() {
     m_scanList.clear();
     m_scanAccepted.clear();
     m_scanIndex = -1;
-    m_scanTrackLists.clear();
+    m_scanPlans.clear();
     m_scanCrops.clear();
     m_scanNeedsWork.clear();
     m_scanSourceWidth.clear();
@@ -1011,7 +1129,14 @@ void Backend::processFinished(int code, QProcess::ExitStatus status) {
         }
         const auto json = QJsonDocument::fromJson(output);
         const auto trackList = Mkv::parseTracks(json);
-        m_plan = Mkv::makePlan(trackList, subtitleLanguage(), audioLanguage());
+        // Review rows carry an editable plan from their probe; honour the
+        // user's Keep/Remove/Extract choices instead of rebuilding defaults.
+        if (m_queueIndex >= 0 && m_queueIndex < m_queuePlans.size()
+            && m_queuePlanKnown.value(m_queueIndex, false)
+            && !m_queuePlans.value(m_queueIndex).tracks.isEmpty())
+            m_plan = m_queuePlans.value(m_queueIndex);
+        else
+            m_plan = Mkv::makePlan(trackList, subtitleLanguage(), audioLanguage());
         if (m_plan.tracks.isEmpty()) {
             recordQueueError(tr("This file could not be read."));
             return;

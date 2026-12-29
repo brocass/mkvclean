@@ -5,11 +5,65 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <cmath>
+
+namespace {
+QString blend(const QString &from, const QString &to, double amount)
+{
+    const QColor a(from);
+    const QColor b(to);
+    if (!a.isValid() || !b.isValid())
+        return from;
+    auto channel = [amount](int x, int y) {
+        return qRound(x + (y - x) * amount);
+    };
+    return QColor(channel(a.red(), b.red()), channel(a.green(), b.green()),
+                  channel(a.blue(), b.blue())).name();
+}
+
+QHash<QString, QString> readColors(const QString &path, QString *mode)
+{
+    QHash<QString, QString> colors;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return colors;
+    const auto lines = QString::fromUtf8(file.readAll()).split('\n');
+    for (const auto &raw : lines) {
+        QString line = raw.trimmed();
+        if (line.isEmpty() || line.startsWith('#'))
+            continue;
+        const int eq = line.indexOf('=');
+        if (eq <= 0)
+            continue;
+        const QString key = line.left(eq).trimmed().toLower();
+        QString value = line.mid(eq + 1).trimmed();
+        if (value.startsWith('"') || value.startsWith('\'')) {
+            const QChar quote = value.at(0);
+            value = value.mid(1);
+            const int end = value.indexOf(quote);
+            if (end >= 0)
+                value = value.left(end);
+        } else {
+            const int comment = value.indexOf('#');
+            if (comment > 0)
+                value = value.left(comment).trimmed();
+        }
+        if (key == QLatin1String("mode")) {
+            if (mode)
+                *mode = value.toLower();
+            continue;
+        }
+        if (value.startsWith('#') && (value.size() == 7 || value.size() == 9))
+            colors.insert(key, value.left(7).toLower());
+    }
+    return colors;
+}
+}
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl)
     : QObject(parent),
@@ -62,15 +116,9 @@ void Theme::refreshRounding() {
 }
 
 QString Theme::readAccent(const QString &path) {
-    QFile file(path);
-    if (file.open(QIODevice::ReadOnly)) {
-        const QRegularExpression expression(R"re(^\s*accent\s*=\s*["'](#[0-9a-fA-F]{6})["'])re",
-                                            QRegularExpression::MultilineOption);
-        const auto match = expression.match(QString::fromUtf8(file.readAll()));
-        if (match.hasMatch())
-            return match.captured(1);
-    }
-    return "#FFD60A";
+    QString mode;
+    const auto colors = readColors(path, &mode);
+    return colors.value("accent", "#FFD60A");
 }
 
 // Black or white, whichever reads on the accent (WCAG relative luminance).
@@ -100,9 +148,71 @@ void Theme::reload() {
         if (QFileInfo::exists(path))
             m_watcher.addPath(path);
 
-    const auto accent = readAccent(m_directory + "/theme/colors.toml");
-    if (accent != m_accent) {
+    QString mode;
+    const auto c = readColors(m_directory + "/theme/colors.toml", &mode);
+    const bool hasTheme = !c.isEmpty();
+
+    // Off Omarchy (or before the first theme), keep the original dark look.
+    QString accent = "#FFD60A";
+    QString window = "#0e0e10";
+    QString surface = "#16161b";
+    QString sunken = "#101014";
+    QString border = "#2c2c34";
+    QString foreground = "#d8d8de";
+    QString secondary = "#c8c8d0";
+    QString muted = "#9a9aa2";
+    QString dim = "#7a7a84";
+    QString faint = "#6a6a72";
+    QString selection = "#2a2a33";
+    QString danger = "#d08080";
+    QString dangerSurface = "#332024";
+    QString warning = "#d8a050";
+    QString success = "#8fbf7f";
+    bool dark = true;
+
+    if (hasTheme) {
+        const auto pick = [&](const char *key, const QString &fallback) {
+            return c.value(QLatin1String(key), fallback);
+        };
+        accent = pick("accent", accent);
+        dark = mode != QLatin1String("light");
+        window = pick("dark_background", pick("background", window));
+        surface = pick("background", surface);
+        sunken = pick("darker_background", pick("dark_background", sunken));
+        border = pick("lighter_background", border);
+        foreground = pick("foreground", foreground);
+        secondary = pick("light_foreground", pick("bright_foreground", foreground));
+        muted = pick("dark_foreground", muted);
+        dim = pick("muted", pick("dark_foreground", dim));
+        faint = blend(dim, surface, 0.25);
+        selection = pick("selection", selection);
+        danger = pick("red", danger);
+        dangerSurface = blend(surface, danger, 0.24);
+        warning = pick("orange", pick("yellow", warning));
+        success = pick("green", success);
+    }
+
+    if (accent != m_accent || dark != m_dark || window != m_window || surface != m_surface
+        || sunken != m_sunken || border != m_border || foreground != m_foreground
+        || secondary != m_secondary || muted != m_muted || dim != m_dim || faint != m_faint
+        || selection != m_selection || danger != m_danger || dangerSurface != m_dangerSurface
+        || warning != m_warning || success != m_success) {
         m_accent = accent;
+        m_dark = dark;
+        m_window = window;
+        m_surface = surface;
+        m_sunken = sunken;
+        m_border = border;
+        m_foreground = foreground;
+        m_secondary = secondary;
+        m_muted = muted;
+        m_dim = dim;
+        m_faint = faint;
+        m_selection = selection;
+        m_danger = danger;
+        m_dangerSurface = dangerSurface;
+        m_warning = warning;
+        m_success = success;
         emit changed();
     }
 }

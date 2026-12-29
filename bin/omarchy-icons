@@ -1,0 +1,42 @@
+#!/bin/sh
+# Installs MKV Clean's Papercraft and Arcade icon templates into the user's
+# Omarchy icon sets and redraws them in the active theme's colours.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+SRC="$ROOT/pkgbuild/omarchy"
+if [ ! -d "$SRC" ]; then
+    SRC="/usr/share/mkvclean/omarchy"
+fi
+
+[ -d "$SRC" ] || exit 0
+if [ ! -d "$HOME/.config/omarchy/icons" ] && [ ! -d "$HOME/.local/state/omarchy" ]; then
+    exit 0
+fi
+
+if [ "${1:-}" = "--remove" ]; then
+    removed=0
+    for set in papercraft arcade; do
+        dst="$HOME/.config/omarchy/icons/$set/mkvclean.svg.tpl"
+        src="$SRC/$set/mkvclean.svg.tpl"
+        if [ -f "$dst" ] && { [ ! -f "$src" ] || cmp -s "$src" "$dst"; }; then
+            rm -f "$dst"
+            removed=1
+        fi
+    done
+    if [ "$removed" = 1 ] && command -v omarchy-theme-set-icons >/dev/null 2>&1; then
+        omarchy-theme-set-icons >/dev/null 2>&1 || true
+    fi
+    exit 0
+fi
+
+for set in papercraft arcade; do
+    src="$SRC/$set/mkvclean.svg.tpl"
+    [ -f "$src" ] || continue
+    mkdir -p "$HOME/.config/omarchy/icons/$set"
+    install -m 644 "$src" "$HOME/.config/omarchy/icons/$set/mkvclean.svg.tpl"
+done
+
+if command -v omarchy-theme-set-icons >/dev/null 2>&1; then
+    omarchy-theme-set-icons >/dev/null 2>&1 || true
+fi
